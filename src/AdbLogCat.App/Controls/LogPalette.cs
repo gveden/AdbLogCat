@@ -16,7 +16,6 @@ public sealed class LogPalette
     public Brush ErrorRow { get; init; } = Brush("#2D1618");
     public Brush FatalRow { get; init; } = Brush("#2A1B2E");
     public Brush ScrollThumb { get; init; } = Brush("#4A4A4A");
-    public Brush ScrollThumbHover { get; init; } = Brush("#5F5F5F");
 
     /// <summary>V/D/I/W/E/F 的级别色（索引与 LogLevel 对齐）。</summary>
     public Brush[] Level { get; init; } =
@@ -25,7 +24,7 @@ public sealed class LogPalette
         Brush("#E5C07B"), Brush("#F14C4C"), Brush("#C678DD"),
     };
 
-    /// <summary>消息正文用稍暗的级别色。</summary>
+    /// <summary>消息正文用的稍暗级别色。</summary>
     public Brush[] LevelMessage { get; init; } =
     {
         Brush("#C7CBD1"), Brush("#9FD8F7"), Brush("#9EDCCF"),
@@ -37,6 +36,40 @@ public sealed class LogPalette
     public double FontSize { get; set; } = 13;
 
     public static LogPalette Dark { get; } = new();
+
+    /// <summary>按主题与字体创建设置好的配色实例。</summary>
+    public static LogPalette Create(bool dark, string fontFamily, double fontSize)
+    {
+        var palette = dark ? new LogPalette() : CreateLight();
+        palette.FontFamily = new FontFamily(
+            string.IsNullOrWhiteSpace(fontFamily) ? "Cascadia Mono, Consolas, Courier New" : $"{fontFamily}, Consolas, Courier New");
+        palette.FontSize = Math.Clamp(fontSize, 9, 22);
+        return palette;
+    }
+
+    private static LogPalette CreateLight() => new()
+    {
+        Background = Brush("#FFFFFF"),
+        HeaderBackground = Brush("#F3F3F3"),
+        Border = Brush("#D8D8D8"),
+        Foreground = Brush("#1F1F1F"),
+        Muted = Brush("#6B6B6B"),
+        Selection = Brush("#CCE4F7"),
+        AlternateRow = Brush("#F7F7F7"),
+        ErrorRow = Brush("#FDECEA"),
+        FatalRow = Brush("#F5EAF9"),
+        ScrollThumb = Brush("#BDBDBD"),
+        Level = new[]
+        {
+            Brush("#6E7781"), Brush("#0969DA"), Brush("#1A7F37"),
+            Brush("#9A6700"), Brush("#CF222E"), Brush("#8250DF"),
+        },
+        LevelMessage = new[]
+        {
+            Brush("#5B6169"), Brush("#0B5FBF"), Brush("#1A7F37"),
+            Brush("#8A5C00"), Brush("#C0392B"), Brush("#7A3EB1"),
+        },
+    };
 
     private static SolidColorBrush Brush(string hex)
     {

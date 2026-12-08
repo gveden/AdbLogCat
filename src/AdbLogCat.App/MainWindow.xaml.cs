@@ -5,7 +5,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using AdbLogCat.App.Controls;
 using AdbLogCat.Core;
 using AdbLogCat.Core.Adb;
 using AdbLogCat.Core.Config;
@@ -20,9 +19,9 @@ public partial class MainWindow : Window
 {
     private readonly SettingsStore _settingsStore = new(AppPaths.DataDirectory);
     private readonly AppSettings _settings;
-    private readonly LogStore _store;
     private readonly ObservableCollection<DeviceInfo> _devices = new();
     private readonly ObservableCollection<ProcessInfo> _processes = new();
+    private readonly List<DeviceSession> _sessions = new();
     private readonly List<LogEntry> _batch = new(8192);
 
     private readonly DispatcherTimer _pumpTimer = new();
@@ -32,22 +31,20 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _rateTimer = new();
 
     private AdbClient? _adb;
-    private ProcessResolver? _resolver;
-    private LogcatRunner? _runner;
-    private LogFileWriter? _writer;
-    private bool _paused;
+    private FilterEngine _filter = FilterEngine.Empty;
     private bool _refreshingDevices;
-    private long _rateCounter;
-    private long _rateValue;
     private string _stateText = "就绪";
     private string? _errorText;
+    private DispatcherTimer? _saveTimer;
+    private IReadOnlyList<ProcessInfo> _lastSnapshot = Array.Empty<ProcessInfo>();
 
     public MainWindow()
     {
         _settings = _settingsStore.Load();
-        _store = new LogStore(_settings.MaxLines);
 
         InitializeComponent();
+
+        ThemeManager.Apply(_settings.Theme, _settings.FontFamily, _settings.FontSize);
 
         SetupTimers();
         SetupUi();
@@ -56,6 +53,9 @@ public partial class MainWindow : Window
         Loaded += OnLoaded;
         Closing += OnClosing;
     }
+
+    private DeviceSession? Active =>
+        SessionTabs.SelectedItem is TabItem { Tag: DeviceSession session } ? session : null;
 
     // ───────────────────────── 初始化 ─────────────────────────
 
@@ -79,19 +79,6 @@ public partial class MainWindow : Window
 
     private void SetupUi()
     {
-        var palette = new LogPalette
-        {
-            FontFamily = new FontFamily(string.IsNullOrWhiteSpace(_settings.FontFamily)
-                ? "Cascadia Mono, Consolas, Courier New"
-                : $"{_settings.FontFamily}, Consolas, Courier New"),
-            FontSize = Math.Clamp(_settings.FontSize, 9, 22),
-        };
-        Log.ApplyPalette(palette);
-        Log.Items = _store.Visible;
-        Log.ProcessLookup = pid => _resolver?.NameOf(pid);
-        Log.SelectionChanged += (_, _) => UpdateSelection();
-        Log.EmptyText = "点击「开始」获取日志";
-
         DeviceCombo.ItemsSource = _devices;
         DeviceList.ItemsSource = _devices;
         ProcessList.ItemsSource = _processes;
@@ -100,10 +87,10 @@ public partial class MainWindow : Window
         RegexCheck.IsChecked = _settings.UseRegex;
         CaseCheck.IsChecked = _settings.CaseSensitive;
         AutoScrollCheck.IsChecked = _settings.AutoScroll;
-        Log.AutoScroll = _settings.AutoScroll;
         ApplyLevelsFromSettings();
 
         BuildPresets();
+        UpdateButtons();
         UpdateStatusBar();
     }
 
@@ -150,6 +137,8 @@ public partial class MainWindow : Window
         ApplyFilter();
         _deviceTimer.Start();
         _rateTimer.Start();
+        _pumpTimer.Start();
+        _pidTimer.Start();
         UpdateStatusBar();
     }
 
@@ -158,14 +147,13 @@ public partial class MainWindow : Window
         var path = AdbLocator.Locate(_settings.AdbPath);
         if (path is null)
         {
-            _stateText = "未找到 adb.exe，请在「设置」中指定路径";
+            _stateText = "未找到 adb.exe，请在「设置」或「无线」里指定路径";
             StatAdb.Text = "adb 未找到";
             return;
         }
 
         _settings.AdbPath = path;
         _adb = new AdbClient(path);
-        _resolver = new ProcessResolver(_adb);
         StatAdb.Text = "adb " + Path.GetFileName(Path.GetDirectoryName(path));
         _ = LoadAdbVersionAsync();
     }
@@ -180,13 +168,12 @@ public partial class MainWindow : Window
             var line = result.StandardOutput
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries)
                 .FirstOrDefault(l => l.Contains("Android Debug Bridge version", StringComparison.OrdinalIgnoreCase));
-            if (line is not null)
-            {
-                const string marker = "Android Debug Bridge version";
-                var index = line.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-                var version = index >= 0 ? line[(index + marker.Length)..].Trim() : line.Trim();
-                Dispatcher.Invoke(() => StatAdb.Text = $"adb {version}");
-            }
+            if (line is null) return;
+
+            const string marker = "Android Debug Bridge version";
+            var index = line.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            var version = index >= 0 ? line[(index + marker.Length)..].Trim() : line.Trim();
+            Dispatcher.Invoke(() => StatAdb.Text = $"adb {version}");
         }
         catch (Exception)
         {
@@ -225,13 +212,16 @@ public partial class MainWindow : Window
             DeviceCombo.SelectedItem = pick;
             DeviceList.SelectedItem = pick;
 
-            Log.EmptyText = _devices.Count == 0
-                ? "未检测到设备：请连接 USB 并开启 USB 调试"
-                : "点击「开始」获取日志";
+            // 会话里的设备信息同步刷新（在线状态可能变化）
+            foreach (var session in _sessions)
+            {
+                var updated = _devices.FirstOrDefault(d => d.Serial == session.Serial);
+                if (updated is not null) session.Device = updated;
+            }
 
             if (_devices.Count == 0) SetState("未检测到设备");
             else if (pick is { IsOnline: false }) SetState(pick.Detail);
-            else if (_runner is null) SetState("就绪");
+            else if (_sessions.All(s => !s.IsRunning)) SetState("就绪");
         }
         finally
         {
@@ -257,14 +247,17 @@ public partial class MainWindow : Window
 
         _settings.LastDevice = device.Serial;
 
-        if (_runner is not null)
+        // 选中的设备已经有标签页 → 切过去，按钮状态与看到的标签保持一致
+        var existing = FindSession(device.Serial);
+        if (existing is not null && !ReferenceEquals(existing, Active))
         {
-            await StopStreamingAsync();
-            if (device.IsOnline) StartStreaming();
+            SelectSession(existing);
         }
 
         if (device.IsOnline) await RefreshProcessesAsync();
         else _processes.Clear();
+
+        UpdateButtons();
     }
 
     private void OnDeviceListChanged(object sender, SelectionChangedEventArgs e)
@@ -276,43 +269,46 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnDeviceDoubleClick(object sender, MouseButtonEventArgs e) => StartSelectedDevice();
+
     private async Task RefreshProcessesAsync()
     {
-        var device = DeviceCombo.SelectedItem as DeviceInfo;
-        if (_resolver is null || device is not { IsOnline: true }) return;
+        var session = Active;
+        if (session is null)
+        {
+            _processes.Clear();
+            return;
+        }
 
-        try
-        {
-            var ok = await _resolver.RefreshAsync(device.Serial);
-            Diag.Log($"refresh-processes serial={device.Serial} ok={ok} count={_resolver.Snapshot.Count}");
-            UpdateProcessList();
-        }
-        catch (Exception ex)
-        {
-            Diag.Log("refresh-processes failed: " + ex);
-        }
+        await session.RefreshProcessesAsync();
+        UpdateProcessList(session);
     }
 
     private async void OnPidTick(object? sender, EventArgs e)
     {
-        Diag.Log("pid-tick");
-        await RefreshProcessesAsync();
+        foreach (var session in _sessions.Where(s => s.IsRunning).ToArray())
+        {
+            await session.RefreshProcessesAsync();
+        }
+
+        if (Active is { } active) UpdateProcessList(active);
     }
 
-    private void UpdateProcessList()
+    private void UpdateProcessList(DeviceSession session)
     {
-        if (_resolver is null) return;
-
+        var snapshot = session.Resolver.Snapshot;
         var keyword = ProcessSearch.Text.Trim();
-        IEnumerable<ProcessInfo> query = _resolver.Snapshot;
+
+        IEnumerable<ProcessInfo> query = snapshot;
         if (keyword.Length > 0)
         {
             query = query.Where(p => p.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase));
         }
 
         var next = query.Take(500).ToList();
-        if (next.Count == _processes.Count && next.SequenceEqual(_processes)) return;
+        if (next.SequenceEqual(_processes) && ReferenceEquals(snapshot, _lastSnapshot)) return;
 
+        _lastSnapshot = snapshot;
         _processes.Clear();
         foreach (var process in next) _processes.Add(process);
     }
@@ -322,35 +318,57 @@ public partial class MainWindow : Window
         ProcessSearchHint.Visibility = string.IsNullOrEmpty(ProcessSearch.Text)
             ? Visibility.Visible
             : Visibility.Collapsed;
-        UpdateProcessList();
+
+        if (Active is { } session) UpdateProcessList(session);
     }
 
     private void OnProcessSelected(object sender, SelectionChangedEventArgs e)
     {
-        if (_refreshingDevices) return;
         if (ProcessList.SelectedItem is not ProcessInfo process) return;
 
         FilterBox.Text = $"pkg:{process.BasePackage}";
         ApplyFilter();
     }
 
-    // ───────────────────────── 采集 ─────────────────────────
+    // ───────────────────────── 会话 ─────────────────────────
 
-    private void OnStartStop(object sender, RoutedEventArgs e)
+    private DeviceSession? FindSession(string serial) =>
+        _sessions.FirstOrDefault(s => string.Equals(s.Serial, serial, StringComparison.OrdinalIgnoreCase));
+
+    private DeviceSession CreateSession(DeviceInfo device)
     {
-        if (_runner is not null)
+        var adb = _adb ?? throw new InvalidOperationException("adb 未就绪");
+        var palette = ThemeManager.CreatePalette(_settings.FontFamily, _settings.FontSize);
+        var session = new DeviceSession(device, adb, _settings, palette);
+
+        session.StateChanged += (_, _) => Dispatcher.BeginInvoke(() =>
         {
-            _ = StopStreamingAsync();
-        }
-        else
-        {
-            StartStreaming();
-        }
+            UpdateButtons();
+            UpdateStatusBar();
+        });
+
+        session.CloseRequested += async (_, _) => await CloseSessionAsync(session);
+
+        _sessions.Add(session);
+        session.Tab.IsSelected = true;
+        SessionTabs.Items.Add(session.Tab);
+        SessionTabs.Visibility = Visibility.Visible;
+        EmptyState.Visibility = Visibility.Collapsed;
+
+        session.ApplyFilter(_filter);
+        UpdateButtons();
+        UpdateStatusBar();
+        return session;
     }
 
-    private void StartStreaming()
+    private void SelectSession(DeviceSession session)
     {
-        Diag.Log($"start-streaming device={(DeviceCombo.SelectedItem as DeviceInfo)?.Serial} adb={_adb?.AdbPath} resolver={_resolver is not null}");
+        session.Tab.IsSelected = true;
+        SessionTabs.SelectedItem = session.Tab;
+    }
+
+    private void StartSelectedDevice()
+    {
         if (_adb is null)
         {
             SetState("未找到 adb.exe，无法开始");
@@ -369,131 +387,113 @@ public partial class MainWindow : Window
             return;
         }
 
-        _store.Clear();
-        Log.NotifyItemsChanged();
-
-        _runner = new LogcatRunner(_adb, new LogcatOptions
+        var session = FindSession(device.Serial);
+        if (session is null)
         {
-            Serial = device.Serial,
-            Arguments = _settings.LogcatArguments,
-        });
-        _runner.StateChanged += OnRunnerStateChanged;
-        _runner.Start();
-
-        _pumpTimer.Start();
-        _pidTimer.Start();
-
-        StartBtn.Content = "⏹ 停止";
-        PauseBtn.IsEnabled = true;
-        _paused = false;
-        PauseBtn.Content = "⏸ 暂停";
-        SetState("连接中…");
-        _settings.LastDevice = device.Serial;
-    }
-
-    private async Task StopStreamingAsync()
-    {
-        _pumpTimer.Stop();
-        _pidTimer.Stop();
-
-        var runner = _runner;
-        _runner = null;
-        if (runner is not null)
-        {
-            runner.StateChanged -= OnRunnerStateChanged;
-            await runner.DisposeAsync();
+            session = CreateSession(device);
+            SetState($"已打开 {device.DisplayName}");
         }
 
-        StartBtn.Content = "▶ 开始";
-        PauseBtn.IsEnabled = false;
-        _paused = false;
-        PauseBtn.Content = "⏸ 暂停";
-        SetState("已停止");
+        session.Paused = false;
+        session.Start();
+        SelectSession(session);
+        _settings.LastDevice = device.Serial;
+        UpdateButtons();
+        UpdateStatusBar();
+        _ = RefreshProcessesAsync();
+    }
+
+    private async Task CloseSessionAsync(DeviceSession session)
+    {
+        _sessions.Remove(session);
+        SessionTabs.Items.Remove(session.Tab);
+        await session.DisposeAsync();
+
+        if (_sessions.Count == 0)
+        {
+            SessionTabs.Visibility = Visibility.Collapsed;
+            EmptyState.Visibility = Visibility.Visible;
+            _processes.Clear();
+            SetState("就绪");
+        }
+
+        UpdateButtons();
         UpdateStatusBar();
     }
 
-    private void OnRunnerStateChanged(object? sender, LogcatStateChangedEventArgs e)
+    private void OnStartStop(object sender, RoutedEventArgs e)
     {
-        Dispatcher.BeginInvoke(() =>
+        var device = DeviceCombo.SelectedItem as DeviceInfo;
+        var session = device is null ? Active : FindSession(device.Serial);
+
+        if (session is { IsRunning: true })
         {
-            _stateText = e.State switch
-            {
-                LogcatState.Starting => "连接中…",
-                LogcatState.Streaming => "已连接 · 实时收流",
-                LogcatState.Retrying => e.Message is null
-                    ? $"重连中（第 {e.Attempt} 次）"
-                    : $"重连中（第 {e.Attempt} 次）：{e.Message}",
-                LogcatState.Failed => "失败：" + e.Message,
-                _ => "已停止",
-            };
+            _ = StopSessionAsync(session);
+            return;
+        }
 
-            if (e.State == LogcatState.Failed)
-            {
-                _pumpTimer.Stop();
-                StartBtn.Content = "▶ 开始";
-                PauseBtn.IsEnabled = false;
-                _runner = null;
-            }
+        StartSelectedDevice();
+    }
 
-            UpdateStatusBar();
-        });
+    private async Task StopSessionAsync(DeviceSession session)
+    {
+        await session.StopAsync();
+        UpdateButtons();
+        UpdateStatusBar();
+    }
+
+    private void OnSessionTabChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Active is { FilterDirty: true } session)
+        {
+            session.ApplyFilter(_filter);
+        }
+
+        if (Active is { } active) UpdateProcessList(active);
+        UpdateButtons();
+        UpdateStatusBar();
+        UpdateSelectionState();
     }
 
     private void OnPumpTick(object? sender, EventArgs e)
     {
-        var runner = _runner;
-        if (runner is null) return;
-
-        _batch.Clear();
         var limit = Math.Max(1, _settings.MaxLinesPerTick);
-        while (_batch.Count < limit && runner.Reader.TryRead(out var entry))
+        foreach (var session in _sessions)
         {
-            _batch.Add(entry);
+            session.Pump(_batch, limit);
         }
 
-        if (_batch.Count == 0)
-        {
-            UpdateStatusBar();
-            return;
-        }
-
-        _store.Add(_batch, pid => _resolver?.NameOf(pid));
-        _rateCounter += _batch.Count;
-
-        if (_writer is not null)
-        {
-            foreach (var entry in _batch)
-            {
-                if (!_settings.Export.FilteredOnly || _store.Filter.Accept(entry)) _writer.TryWrite(entry);
-            }
-        }
-
-        if (!_paused) Log.NotifyItemsChanged();
-        UpdateStatusBar();
-    }
-
-    private void OnPause(object sender, RoutedEventArgs e)
-    {
-        _paused = !_paused;
-        PauseBtn.Content = _paused ? "▶ 继续" : "⏸ 暂停";
-
-        if (!_paused)
-        {
-            Log.NotifyItemsChanged();
-        }
-    }
-
-    private void OnClear(object sender, RoutedEventArgs e)
-    {
-        _store.Clear();
-        Log.NotifyItemsChanged();
-        SetState("已清空缓冲");
         UpdateStatusBar();
     }
 
     private void OnRateTick(object? sender, EventArgs e)
     {
-        _rateValue = Interlocked.Exchange(ref _rateCounter, 0);
+        foreach (var session in _sessions)
+        {
+            session.RateValue = Interlocked.Exchange(ref session.RateCounter, 0);
+        }
+    }
+
+    private void OnPause(object sender, RoutedEventArgs e)
+    {
+        var session = Active;
+        if (session is null) return;
+
+        session.Paused = !session.Paused;
+        if (!session.Paused) session.View.NotifyItemsChanged();
+        UpdateButtons();
+        UpdateStatusBar();
+    }
+
+    private void OnClear(object sender, RoutedEventArgs e)
+    {
+        var session = Active;
+        if (session is null) return;
+
+        session.Store.Clear();
+        session.View.NotifyItemsChanged();
+        SetState("已清空缓冲");
+        UpdateStatusBar();
     }
 
     // ───────────────────────── 过滤 ─────────────────────────
@@ -516,9 +516,13 @@ public partial class MainWindow : Window
 
     private void OnAutoScrollChanged(object sender, RoutedEventArgs e)
     {
-        Log.AutoScroll = AutoScrollCheck.IsChecked == true;
-        _settings.AutoScroll = Log.AutoScroll;
-        if (Log.AutoScroll) Log.ScrollToEnd();
+        var enabled = AutoScrollCheck.IsChecked == true;
+        _settings.AutoScroll = enabled;
+        foreach (var session in _sessions)
+        {
+            session.View.AutoScroll = enabled;
+            if (enabled) session.View.ScrollToEnd();
+        }
     }
 
     private void ApplyFilter()
@@ -526,7 +530,7 @@ public partial class MainWindow : Window
         try
         {
             var expression = FilterParser.Parse(FilterBox.Text, RegexCheck.IsChecked == true, CaseCheck.IsChecked == true);
-            _store.SetFilter(new FilterEngine(expression, CollectLevels()));
+            _filter = new FilterEngine(expression, CollectLevels());
             _errorText = null;
         }
         catch (FilterParseException ex)
@@ -536,7 +540,20 @@ public partial class MainWindow : Window
             return;
         }
 
-        Log.NotifyItemsChanged();
+        // 当前标签立即重建，其余标签切过去时再重建，避免多设备时卡顿
+        foreach (var session in _sessions)
+        {
+            if (ReferenceEquals(session, Active))
+            {
+                session.ApplyFilter(_filter);
+            }
+            else
+            {
+                session.Store.SetFilter(_filter, rebuild: false);
+                session.FilterDirty = true;
+            }
+        }
+
         UpdateStatusBar();
         ScheduleSettingsSave();
     }
@@ -569,18 +586,25 @@ public partial class MainWindow : Window
 
     private async void OnExportClick(object sender, RoutedEventArgs e)
     {
+        var session = Active;
+        if (session is null)
+        {
+            MessageBox.Show(this, "请先打开一台设备的日志。", "导出", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
         var dialog = new ExportDialog(
             _settings.Export.Directory ?? string.Empty,
-            BuildDefaultFileName("txt"),
-            _store.Visible.Count,
-            _store.Raw.Count)
+            BuildDefaultFileName(session.Serial, "txt"),
+            session.Store.Visible.Count,
+            session.Store.Raw.Count)
         {
             Owner = this,
         };
 
         if (dialog.ShowDialog() != true) return;
 
-        var entries = (dialog.ExportVisibleOnly ? _store.Visible : _store.Raw).ToArray();
+        var entries = (dialog.ExportVisibleOnly ? session.Store.Visible : session.Store.Raw).ToArray();
         var path = dialog.FilePath;
         if (string.IsNullOrWhiteSpace(path)) return;
 
@@ -589,8 +613,8 @@ public partial class MainWindow : Window
 
         try
         {
-            var device = DeviceCombo.SelectedItem?.ToString();
-            var filter = _store.Filter.Describe();
+            var device = session.Device.DisplayName;
+            var filter = session.Store.Filter.Describe();
             var csv = dialog.AsCsv;
             var bom = dialog.WithBom;
             await Task.Run(() => SnapshotExporter.Write(path, entries, csv, device, filter, bom));
@@ -605,16 +629,26 @@ public partial class MainWindow : Window
 
     private async void OnRecord(object sender, RoutedEventArgs e)
     {
-        if (_writer is not null)
+        var session = Active;
+        if (session is null)
         {
-            await StopRecordingAsync();
+            MessageBox.Show(this, "请先打开一台设备的日志。", "录制", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (session.Writer is not null)
+        {
+            var saved = await session.StopRecordingAsync();
+            SetState(saved is null ? "录制已停止" : $"录制已保存：{saved}");
+            UpdateButtons();
+            UpdateStatusBar();
             return;
         }
 
         var dialog = new SaveFileDialog
         {
-            Title = "实时录制到文件",
-            FileName = BuildDefaultFileName("txt"),
+            Title = $"实时录制：{session.Device.DisplayName}",
+            FileName = BuildDefaultFileName(session.Serial, "txt"),
             Filter = "文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*",
             InitialDirectory = Directory.Exists(_settings.Export.Directory) ? _settings.Export.Directory : string.Empty,
         };
@@ -622,65 +656,73 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true) return;
         _settings.Export.Directory = Path.GetDirectoryName(dialog.FileName);
 
-        var writer = new LogFileWriter(new ExportOptions
+        var options = new ExportOptions
         {
             FilePath = dialog.FileName,
             Mode = ExportMode.Raw,
             Encoding = _settings.Export.Utf8Bom ? ExportEncoding.Utf8Bom : ExportEncoding.Utf8,
             RotateMegabytes = _settings.Export.RotateMegabytes,
-            Header = BuildRecordHeader(),
+            Header = BuildRecordHeader(session),
             WriteHeader = true,
-        });
+        };
 
-        writer.Failed += message => Dispatcher.BeginInvoke(() =>
+        if (!session.StartRecording(options, out var error))
         {
-            _errorText = "写盘失败：" + message;
-            UpdateStatusBar();
-        });
+            MessageBox.Show(this, error ?? "无法开始录制", "录制", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
 
-        writer.Start();
-
-        // 先把当前缓冲区写进去，避免录制前的内容丢失
-        foreach (var entry in _store.Visible) writer.TryWrite(entry);
-
-        _writer = writer;
-        RecordBtn.Content = "⏹ 停止录制";
         SetState($"录制中：{dialog.FileName}");
+        UpdateButtons();
         UpdateStatusBar();
     }
 
-    private async Task StopRecordingAsync()
-    {
-        var writer = _writer;
-        _writer = null;
-        if (writer is null) return;
+    private string BuildRecordHeader(DeviceSession session) => string.Join('\n',
+        "ADB LogCat 实时录制",
+        $"设备: {session.Device.DisplayName}",
+        $"命令: adb -s {session.Serial} exec-out logcat {_settings.LogcatArguments}",
+        $"过滤: {session.Store.Filter.Describe()}",
+        $"开始: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
 
-        RecordBtn.Content = "⏺ 录制";
-        var path = writer.CurrentPath;
-        await writer.DisposeAsync();
-        SetState($"录制已保存：{path}（{writer.Written:N0} 行）");
-        UpdateStatusBar();
+    private string BuildDefaultFileName(string serial, string extension)
+        => $"logcat_{serial}_{DateTime.Now:yyyyMMdd_HHmmss}.{extension}";
+
+    // ───────────────────────── 无线 ─────────────────────────
+
+    private async void OnWireless(object sender, RoutedEventArgs e)
+    {
+        if (_adb is null)
+        {
+            MessageBox.Show(this, "未找到 adb.exe，请先在设置里指定路径。", "无线连接",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var dialog = new WirelessDialog(_adb) { Owner = this };
+        dialog.ShowDialog();
+
+        if (dialog.NeedsRefresh)
+        {
+            await RefreshDevicesAsync();
+        }
     }
 
-    private string BuildRecordHeader()
+    // ───────────────────────── 主题 / 设置 ─────────────────────────
+
+    private void OnToggleTheme(object sender, RoutedEventArgs e)
     {
-        var device = DeviceCombo.SelectedItem as DeviceInfo;
-        return string.Join('\n',
-            "ADB LogCat 实时录制",
-            $"设备: {(device is null ? "-" : device.DisplayName)}",
-            $"命令: adb -s {device?.Serial} exec-out logcat {_settings.LogcatArguments}",
-            $"过滤: {_store.Filter.Describe()}",
-            $"开始: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        _settings.Theme = ThemeManager.IsDark ? "light" : "dark";
+        ApplyTheme();
+        _settingsStore.Save(_settings);
     }
 
-    private string BuildDefaultFileName(string extension)
+    private void ApplyTheme()
     {
-        var device = DeviceCombo.SelectedItem as DeviceInfo;
-        var serial = device?.Serial ?? "device";
-        return $"logcat_{serial}_{DateTime.Now:yyyyMMdd_HHmmss}.{extension}";
+        ThemeManager.Apply(_settings.Theme, _settings.FontFamily, _settings.FontSize);
+        var palette = ThemeManager.CreatePalette(_settings.FontFamily, _settings.FontSize);
+        foreach (var session in _sessions) session.ApplyPalette(palette);
+        ThemeBtn.ToolTip = ThemeManager.IsDark ? "切换到浅色主题" : "切换到深色主题";
     }
-
-    // ───────────────────────── 设置 ─────────────────────────
 
     private async void OnSettings(object sender, RoutedEventArgs e)
     {
@@ -690,21 +732,18 @@ public partial class MainWindow : Window
         dialog.ApplyTo(_settings);
         _settingsStore.Save(_settings);
 
-        var palette = Log.Palette;
-        palette.FontFamily = new FontFamily($"{_settings.FontFamily}, Consolas, Courier New");
-        palette.FontSize = Math.Clamp(_settings.FontSize, 9, 22);
-        Log.ApplyPalette(palette);
+        foreach (var session in _sessions)
+        {
+            session.Store.Resize(_settings.MaxLines);
+            session.View.NotifyItemsChanged();
+        }
 
         _pumpTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(_settings.UiRefreshMs, 16, 500));
-        _store.Resize(_settings.MaxLines);
-        Log.NotifyItemsChanged();
-
+        ApplyTheme();
         InitAdb();
         await RefreshDevicesAsync();
         UpdateStatusBar();
     }
-
-    private DispatcherTimer? _saveTimer;
 
     private void ScheduleSettingsSave()
     {
@@ -727,7 +766,6 @@ public partial class MainWindow : Window
         _settings.Levels = LevelsToString();
         _settings.UseRegex = RegexCheck.IsChecked == true;
         _settings.CaseSensitive = CaseCheck.IsChecked == true;
-        _settings.Export.FilteredOnly = _settings.Export.FilteredOnly;
         _settings.Window.Width = ActualWidth;
         _settings.Window.Height = ActualHeight;
         _settings.Window.Left = Left;
@@ -761,47 +799,68 @@ public partial class MainWindow : Window
     {
         PersistSettings();
 
-        if (_writer is not null)
+        foreach (var session in _sessions.ToArray())
         {
-            try { _writer.StopAsync().Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { }
-        }
-
-        if (_runner is not null)
-        {
-            try { _runner.StopAsync().Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { }
+            try { session.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); }
+            catch (Exception) { }
         }
     }
 
     // ───────────────────────── 状态栏 / 快捷键 ─────────────────────────
 
+    private void UpdateButtons()
+    {
+        var session = Active;
+        var running = session?.IsRunning == true;
+
+        StartBtn.Content = running ? "⏹ 停止" : "▶ 开始";
+        PauseBtn.IsEnabled = session is not null;
+        PauseBtn.Content = session?.Paused == true ? "▶ 继续" : "⏸ 暂停";
+        ClearBtn.IsEnabled = session is not null;
+        RecordBtn.IsEnabled = session is not null;
+        RecordBtn.Content = session?.Writer is not null ? "⏹ 停止录制" : "⏺ 录制";
+        ExportBtn.IsEnabled = session is not null;
+    }
+
     private void UpdateStatusBar()
     {
-        StatLines.Text = $"行数 {_store.Received:N0}";
-        StatBuffer.Text = $"缓冲 {_store.Raw.Count:N0} / {_store.MaxLines:N0}";
-        StatRate.Text = $"{_rateValue:N0} 行/秒";
-        StatHit.Text = $"命中 {_store.Matched:N0} / {_store.Received:N0}";
+        var session = Active;
 
-        var dropped = _runner?.DroppedEntries ?? 0;
-        StatDropped.Text = dropped > 0 ? $"已丢弃 {dropped:N0}" : string.Empty;
-
-        StatState.Text = _errorText ?? _stateText;
+        StatSessions.Text = $"设备 {_sessions.Count}";
+        StatState.Text = _errorText ?? (session?.StateMessage ?? _stateText);
         StatState.Foreground = (Brush)FindResource(_errorText is null ? "MutedBrush" : "DangerBrush");
 
-        StatRecord.Text = _writer is null
-            ? string.Empty
-            : $"● 录制 {_writer.Written:N0} 行";
+        if (session is null)
+        {
+            StatLines.Text = "行数 0";
+            StatBuffer.Text = "缓冲 0";
+            StatRate.Text = "0 行/秒";
+            StatHit.Text = "命中 0 / 0";
+            StatDropped.Text = string.Empty;
+            StatRecord.Text = string.Empty;
+            return;
+        }
+
+        StatLines.Text = $"行数 {session.Store.Received:N0}";
+        StatBuffer.Text = $"缓冲 {session.Store.Raw.Count:N0} / {session.Store.MaxLines:N0}";
+        StatRate.Text = $"{session.RateValue:N0} 行/秒";
+        StatHit.Text = $"命中 {session.Store.Matched:N0} / {session.Store.Received:N0}";
+
+        var dropped = session.Dropped;
+        StatDropped.Text = dropped > 0 ? $"已丢弃 {dropped:N0}" : string.Empty;
+        StatRecord.Text = session.Writer is null ? string.Empty : $"● 录制 {session.Writer.Written:N0} 行";
+    }
+
+    private void UpdateSelectionState()
+    {
+        var text = Active?.SelectionText;
+        if (!string.IsNullOrEmpty(text)) _stateText = text;
     }
 
     private void SetState(string text)
     {
         _stateText = text;
         UpdateStatusBar();
-    }
-
-    private void UpdateSelection()
-    {
-        var entry = Log.SelectedEntry;
-        if (entry is not null && !_paused) _stateText = $"已选中第 {entry.Seq:N0} 行";
     }
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
@@ -826,13 +885,20 @@ public partial class MainWindow : Window
 
         if (ctrl && e.Key == Key.C && !inTextBox)
         {
-            var entry = Log.SelectedEntry;
+            var entry = Active?.View.SelectedEntry;
             if (entry is not null)
             {
                 try { Clipboard.SetText(entry.Raw); } catch (Exception) { }
                 e.Handled = true;
             }
 
+            return;
+        }
+
+        if (ctrl && e.Key == Key.W)
+        {
+            if (Active is { } session) _ = CloseSessionAsync(session);
+            e.Handled = true;
             return;
         }
 

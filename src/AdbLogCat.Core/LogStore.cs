@@ -75,11 +75,11 @@ public sealed class LogStore
         return appended;
     }
 
-    /// <summary>切换过滤条件，并从原始缓冲重建可见列表。</summary>
-    public void SetFilter(FilterEngine filter)
+    /// <summary>切换过滤条件；<paramref name="rebuild"/> 为 false 时只记录条件，等切换标签时再重建。</summary>
+    public void SetFilter(FilterEngine filter, bool rebuild = true)
     {
         Filter = filter;
-        RebuildVisible();
+        if (rebuild) RebuildVisible();
     }
 
     public void RebuildVisible()

@@ -15,8 +15,8 @@
     <Product>ADB LogCat</Product>
     <AssemblyTitle>ADB LogCat</AssemblyTitle>
     <Description>轻量级实时 ADB 日志查看器</Description>
-    <Version>0.1.0</Version>
-    <FileVersion>0.1.0.0</FileVersion>
+    <Version>0.2.0</Version>
+    <FileVersion>0.2.0.0</FileVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>

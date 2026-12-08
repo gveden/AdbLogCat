@@ -1,0 +1,84 @@
+<Window x:Class="AdbLogCat.App.WirelessDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="无线调试" Width="640" Height="560"
+        Background="{DynamicResource WindowBg}" Foreground="{DynamicResource TextBrush}"
+        FontFamily="Segoe UI, Microsoft YaHei UI"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="NoResize">
+
+    <Window.Resources>
+        <Style TargetType="TextBlock" x:Key="FieldLabel">
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="TextBlock" x:Key="Hint">
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="96"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="88"/>
+        </Grid.ColumnDefinitions>
+
+        <TextBlock Grid.Row="0" Grid.ColumnSpan="3" Margin="0,0,0,4" FontSize="13" FontWeight="SemiBold"
+                   Text="Android 11 及以上：先配对，再连接"/>
+
+        <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource Hint}" Margin="0,0,0,12"
+                   Text="手机路径：设置 → 开发者选项 → 无线调试。配对码与端口在「使用配对码配对设备」弹窗里；连接端口是无线调试页面上显示的 IP:端口。"/>
+
+        <TextBlock Grid.Row="2" Grid.Column="0" Text="主机 / IP" Style="{StaticResource FieldLabel}"/>
+        <TextBox Grid.Row="2" Grid.Column="1" x:Name="HostBox" Margin="0,4" Text="192.168.1.100"/>
+        <Button Grid.Row="2" Grid.Column="2" Content="本机地址" Style="{StaticResource ToolButton}"
+                Margin="8,4,0,4" Click="OnDetectUsbIp"/>
+
+        <TextBlock Grid.Row="3" Grid.Column="0" Text="连接端口" Style="{StaticResource FieldLabel}"/>
+        <TextBox Grid.Row="3" Grid.Column="1" x:Name="PortBox" Margin="0,4" Text="5555"/>
+        <TextBlock Grid.Row="3" Grid.Column="2" Style="{StaticResource Hint}" VerticalAlignment="Center"
+                   Text="通常 5555"/>
+
+        <TextBlock Grid.Row="4" Grid.Column="0" Text="配对端口" Style="{StaticResource FieldLabel}"/>
+        <TextBox Grid.Row="4" Grid.Column="1" x:Name="PairPortBox" Margin="0,4"/>
+        <TextBlock Grid.Row="4" Grid.Column="2" Style="{StaticResource Hint}" VerticalAlignment="Center"
+                   Text="随机端口"/>
+
+        <TextBlock Grid.Row="5" Grid.Column="0" Text="配对码" Style="{StaticResource FieldLabel}"/>
+        <TextBox Grid.Row="5" Grid.Column="1" x:Name="CodeBox" Margin="0,4"/>
+        <Button Grid.Row="5" Grid.Column="2" Content="配对并连接" Style="{StaticResource PrimaryButton}"
+                Margin="8,4,0,4" Click="OnPair"/>
+
+        <Border Grid.Row="6" Grid.ColumnSpan="3" Margin="0,12,0,0" Background="{DynamicResource InputBg}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="3">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <TextBox x:Name="OutputBox" IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                         FontFamily="Consolas, Microsoft YaHei" FontSize="11.5" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" Height="150" Margin="4"/>
+            </ScrollViewer>
+        </Border>
+
+        <Grid Grid.Row="7" Grid.ColumnSpan="3" Margin="0,14,0,0">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                <Button Content="仅连接" Style="{StaticResource ToolButton}" Margin="0,0,6,0" Click="OnConnect"/>
+                <Button Content="断开" Style="{StaticResource ToolButton}" Margin="0,0,6,0" Click="OnDisconnect"/>
+                <Button Content="USB 设备开启 TCP/IP" Style="{StaticResource ToolButton}" Click="OnEnableTcpip"/>
+            </StackPanel>
+            <Button Content="关闭" Style="{StaticResource ToolButton}" Width="80"
+                    HorizontalAlignment="Right" Click="OnClose"/>
+        </Grid>
+    </Grid>
+</Window>
