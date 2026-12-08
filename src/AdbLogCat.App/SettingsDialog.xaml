@@ -1,0 +1,78 @@
+<Window x:Class="AdbLogCat.App.SettingsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="设置" Width="620" Height="470"
+        Background="{StaticResource WindowBg}" Foreground="{StaticResource TextBrush}"
+        FontFamily="Segoe UI, Microsoft YaHei UI"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="NoResize">
+
+    <Window.Resources>
+        <Style TargetType="TextBlock" x:Key="Label">
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="110"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="adb 路径" Style="{StaticResource Label}"/>
+        <TextBox Grid.Row="0" Grid.Column="1" x:Name="AdbPathBox" Margin="0,4"/>
+        <Button Grid.Row="0" Grid.Column="2" Content="浏览…" Style="{StaticResource ToolButton}"
+                Margin="6,4,0,4" Click="OnBrowseAdb"/>
+
+        <TextBlock Grid.Row="1" Grid.Column="0" Text="logcat 参数" Style="{StaticResource Label}"/>
+        <TextBox Grid.Row="1" Grid.Column="1" x:Name="LogcatArgsBox" Margin="0,4" Grid.ColumnSpan="2"/>
+
+        <TextBlock Grid.Row="2" Grid.Column="0" Text="最大缓冲行数" Style="{StaticResource Label}"/>
+        <TextBox Grid.Row="2" Grid.Column="1" x:Name="MaxLinesBox" Margin="0,4" Grid.ColumnSpan="2"/>
+
+        <TextBlock Grid.Row="3" Grid.Column="0" Text="界面刷新 (ms)" Style="{StaticResource Label}"/>
+        <TextBox Grid.Row="3" Grid.Column="1" x:Name="RefreshBox" Margin="0,4" Grid.ColumnSpan="2"/>
+
+        <TextBlock Grid.Row="4" Grid.Column="0" Text="每帧最多行数" Style="{StaticResource Label}"/>
+        <TextBox Grid.Row="4" Grid.Column="1" x:Name="PerTickBox" Margin="0,4" Grid.ColumnSpan="2"/>
+
+        <TextBlock Grid.Row="5" Grid.Column="0" Text="字体" Style="{StaticResource Label}"/>
+        <TextBox Grid.Row="5" Grid.Column="1" x:Name="FontFamilyBox" Margin="0,4" Grid.ColumnSpan="2"/>
+
+        <TextBlock Grid.Row="6" Grid.Column="0" Text="字号" Style="{StaticResource Label}"/>
+        <TextBox Grid.Row="6" Grid.Column="1" x:Name="FontSizeBox" Margin="0,4" Grid.ColumnSpan="2"/>
+
+        <TextBlock Grid.Row="7" Grid.Column="0" Text="默认导出目录" Style="{StaticResource Label}"/>
+        <TextBox Grid.Row="7" Grid.Column="1" x:Name="ExportDirBox" Margin="0,4"/>
+        <Button Grid.Row="7" Grid.Column="2" Content="浏览…" Style="{StaticResource ToolButton}"
+                Margin="6,4,0,4" Click="OnBrowseExportDir"/>
+
+        <CheckBox Grid.Row="8" Grid.Column="1" x:Name="BomCheck" Content="导出 UTF-8 文件时写入 BOM（Excel 打开中文更友好）"
+                  Margin="0,8,0,0" Grid.ColumnSpan="2"/>
+
+        <TextBlock Grid.Row="9" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,14,0,0"
+                   Foreground="#5A5A5A" FontSize="11" TextWrapping="Wrap"
+                   Text="提示：logcat 参数默认使用 -v threadtime -T 200（从最近 200 行开始跟随）。若需抓取启动日志，可将 -T 改为更大的值或去掉。"/>
+
+        <StackPanel Grid.Row="10" Grid.Column="0" Grid.ColumnSpan="3" Orientation="Horizontal"
+                    HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button Content="取消" Style="{StaticResource ToolButton}" Width="80" Click="OnCancel"/>
+            <Button Content="保存" Style="{StaticResource PrimaryButton}" Width="80" Click="OnSave"/>
+        </StackPanel>
+    </Grid>
+</Window>

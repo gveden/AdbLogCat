@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AdbLogCat.App/AdbLogCat.App.csproj" />
+    <Project Path="src/AdbLogCat.Core/AdbLogCat.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AdbLogCat.Core.Tests/AdbLogCat.Core.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/AdbLogCat.FakeAdb/AdbLogCat.FakeAdb.csproj" />
+    <Project Path="tools/AdbLogCat.Probe/AdbLogCat.Probe.csproj" />
+    <Project Path="tools/AdbLogCat.TestRunner/AdbLogCat.TestRunner.csproj" />
+  </Folder>
+</Solution>
