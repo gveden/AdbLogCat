@@ -58,6 +58,13 @@ static void Run(string output)
     view.ResetHorizontalScroll();
     Render(view, Path.Combine(output, "04-reset.png"));
 
+    // 选区：全选可见行 → 渲染高亮 + 取文本
+    view.SelectAllVisible();
+    var selected = view.GetSelectedText();
+    Console.WriteLine($"selection: has={view.HasTextSelection} chars={selected.Length} lines={selected.Split('\n').Length}");
+    Console.WriteLine($"first line: {(selected.Length > 100 ? selected[..100] : selected)}");
+    Render(view, Path.Combine(output, "05-selected.png"));
+
     Console.WriteLine($"images -> {output}");
 }
 

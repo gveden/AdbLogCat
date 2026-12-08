@@ -4,6 +4,10 @@
     <ProjectReference Include="..\AdbLogCat.Core\AdbLogCat.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Resource Include="app.ico" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net9.0-windows</TargetFramework>
@@ -15,8 +19,9 @@
     <Product>ADB LogCat</Product>
     <AssemblyTitle>ADB LogCat</AssemblyTitle>
     <Description>轻量级实时 ADB 日志查看器</Description>
-    <Version>0.2.1</Version>
-    <FileVersion>0.2.1.0</FileVersion>
+    <Version>0.3.1</Version>
+    <FileVersion>0.3.1.0</FileVersion>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>

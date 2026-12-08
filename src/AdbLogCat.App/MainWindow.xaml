@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:AdbLogCat.App.Controls"
         Title="ADB LogCat" Height="900" Width="1440"
+        Icon="pack://application:,,,/app.ico"
         Background="{DynamicResource WindowBg}"
         Foreground="{DynamicResource TextBrush}"
         FontFamily="Segoe UI, Microsoft YaHei UI"
@@ -231,6 +232,7 @@
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="StatState" Text="未连接" Foreground="{DynamicResource MutedBrush}" FontSize="11.5"/>
+                    <TextBlock x:Name="StatFlash" Foreground="{DynamicResource AccentBrush}" FontSize="11.5" Margin="10,0,0,0"/>
                     <TextBlock Text="│" Foreground="{DynamicResource BorderBrush}" Margin="10,0"/>
                     <TextBlock x:Name="StatSessions" Text="设备 0" Foreground="{DynamicResource MutedBrush}" FontSize="11.5"/>
                     <TextBlock Text="│" Foreground="{DynamicResource BorderBrush}" Margin="10,0"/>

@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _pidTimer = new();
     private readonly DispatcherTimer _filterTimer = new();
     private readonly DispatcherTimer _rateTimer = new();
+    private readonly DispatcherTimer _flashTimer = new();
 
     private AdbClient? _adb;
     private FilterEngine _filter = FilterEngine.Empty;
@@ -75,6 +76,21 @@ public partial class MainWindow : Window
 
         _rateTimer.Interval = TimeSpan.FromSeconds(1);
         _rateTimer.Tick += OnRateTick;
+
+        _flashTimer.Interval = TimeSpan.FromSeconds(2.5);
+        _flashTimer.Tick += (_, _) =>
+        {
+            _flashTimer.Stop();
+            StatFlash.Text = string.Empty;
+        };
+    }
+
+    /// <summary>状态栏短暂提示（复制成功等），2.5 秒后自动消失。</summary>
+    private void Flash(string message)
+    {
+        StatFlash.Text = message;
+        _flashTimer.Stop();
+        _flashTimer.Start();
     }
 
     private void SetupUi()
@@ -857,6 +873,32 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(text)) _stateText = text;
     }
 
+    /// <summary>Ctrl+C：有文字选区就复制选区，否则复制当前行原文。</summary>
+    private void CopyActiveSelection()
+    {
+        var view = Active?.View;
+        if (view is null) return;
+
+        var hasSelection = view.HasTextSelection;
+        var text = view.BuildCopyPayload();
+        if (string.IsNullOrEmpty(text))
+        {
+            Flash("没有可复制的内容");
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(text);
+            var lines = text.Count(c => c == '\n') + 1;
+            Flash(hasSelection ? $"已复制选区：{lines} 行 / {text.Length:N0} 字符" : $"已复制整行：{text.Length:N0} 字符");
+        }
+        catch (Exception ex)
+        {
+            Flash("复制失败：" + ex.Message);
+        }
+    }
+
     private void SetState(string text)
     {
         _stateText = text;
@@ -885,13 +927,8 @@ public partial class MainWindow : Window
 
         if (ctrl && e.Key == Key.C && !inTextBox)
         {
-            var entry = Active?.View.SelectedEntry;
-            if (entry is not null)
-            {
-                try { Clipboard.SetText(entry.Raw); } catch (Exception) { }
-                e.Handled = true;
-            }
-
+            CopyActiveSelection();
+            e.Handled = true;
             return;
         }
 

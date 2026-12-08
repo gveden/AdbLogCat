@@ -17,6 +17,9 @@ public sealed class LogPalette
     public Brush FatalRow { get; init; } = Brush("#2A1B2E");
     public Brush ScrollThumb { get; init; } = Brush("#4A4A4A");
 
+    /// <summary>行内文字选区底色（与整行选中的蓝色区分开）。</summary>
+    public Brush TextSelection { get; init; } = Brush("#2F5D8A");
+
     /// <summary>V/D/I/W/E/F 的级别色（索引与 LogLevel 对齐）。</summary>
     public Brush[] Level { get; init; } =
     {
@@ -59,6 +62,7 @@ public sealed class LogPalette
         ErrorRow = Brush("#FDECEA"),
         FatalRow = Brush("#F5EAF9"),
         ScrollThumb = Brush("#BDBDBD"),
+        TextSelection = Brush("#B4D7F5"),
         Level = new[]
         {
             Brush("#6E7781"), Brush("#0969DA"), Brush("#1A7F37"),
