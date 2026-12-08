@@ -106,6 +106,7 @@ static int StreamLogcat(string serial)
             ('I', "WalletService", 22402, 22402, "收到透传消息 msgId=w-77a，type=PAY_RESULT"),
             ('D', "PaySdk", 22341, 22402, "--> GET https://api.example-pay.com/v3/wallet/balance (timeout=8s)"),
             ('W', "ActivityManager", 22341, 22341, "Slow operation: 305ms in com.example.pay/.ui.PayActivity#onResume"),
+            ('D', "PayTrace", 22341, 22402, "resp {\"code\":0,\"orderId\":\"202612080001\",\"amount\":128.50,\"currency\":\"CNY\",\"channel\":\"alipay\",\"sign\":\"MEUCIQDx9f2a7c1e4b8d3\",\"notify\":{\"url\":\"https://api.example-pay.com/v3/notify\",\"retry\":3},\"traceId\":\"f0e1d2c3b4a59687\"}"),
             ('F', "CrashHandler", 22341, 22341, "致命错误：支付页面崩溃，已写 /data/data/com.example.pay/files/crash.log"),
             ('I', "NotificationService", 2103, 2244, "通知渠道更新 channel=pay_result，importance=HIGH"),
         }
@@ -122,6 +123,7 @@ static int StreamLogcat(string serial)
             ('I', "ShopApplication", 12841, 12841, "应用启动完成，冷启动耗时 842ms，当前进程优先级 foreground"),
             ('E', "RemoteService", 13011, 13011, "绑定远程服务失败：SecurityException: Not allowed to bind to service Intent"),
             ('D', "StrictMode", 12841, 12872, "主线程磁盘写入 42ms: SharedPreferencesImpl.edit，建议迁移到 IO 线程"),
+            ('D', "ApiTrace", 12841, 12872, "resp {\"code\":0,\"msg\":\"ok\",\"data\":{\"feed\":[{\"id\":1001,\"title\":\"限时秒杀 · 全场五折\",\"price\":\"￥199.00\",\"stock\":32},{\"id\":1002,\"title\":\"新品首发 · 智能手表\",\"price\":\"￥1299.00\",\"stock\":8}],\"cursor\":\"eyJvZmZzZXQiOjIwLCJsaW1pdCI6MjAsInRzIjoxNzY1MjE4MDAwfQ==\",\"hasMore\":true},\"traceId\":\"a1b2c3d4e5f60718\"}"),
             ('F', "CrashHandler", 12841, 12841, "应用无法继续运行，已写入崩溃日志 /data/data/com.example.shop/files/crash.log"),
             ('I', "NotificationService", 2103, 2244, "更新通知渠道 channel=shop_promotion，importance=HIGH，sound=default"),
             ('V', "ViewRootImpl", 12841, 12841, "performTraversals: 16ms, frames=4, jank=0, surface=Surface(name=ShopWindow)"),
